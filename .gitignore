@@ -181,3 +181,4 @@ cython_debug/
 test/
 
 .vscode
+.python-version

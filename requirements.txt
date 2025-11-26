@@ -7,5 +7,7 @@ tqdm
 setuptools
 wheel
 requests
-# urllib
 srt
+fastapi
+uvicorn[standard]
+python-multipart
