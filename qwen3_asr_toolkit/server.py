@@ -6,10 +6,10 @@ import os
 import tempfile
 import shutil
 from datetime import datetime
+import requests
 
-# 导入原有的ASR处理模块
-from call_api import main as process_audio
-import argparse
+# 导入新的ASR处理函数
+from service import process_asr_transcription
 
 app = FastAPI(
     title="ASR API Service",
@@ -107,75 +107,43 @@ async def process_audio_file(
         temp_file_path = os.path.join(temp_dir, file.filename)
         with open(temp_file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        
-        # 准备处理参数
-        args_list = [
-            "--input-file", temp_file_path,
-            "--num-threads", str(service_config["num_threads"]),
-            "--vad-segment-threshold", str(service_config["vad_segment_threshold"]),
-            "--tmp-dir", service_config["tmp_dir"],
-            "--service-type", service_config["service_type"],
-            "--silence"
-        ]
-        
-        # 添加可选参数
-        if context or service_config["context"]:
-            args_list.extend(["--context", context or service_config["context"]])
-        
-        if service_config["dashscope_api_key"]:
-            args_list.extend(["--dashscope-api-key", service_config["dashscope_api_key"]])
-            
-        if service_config["jasr_api_url"]:
-            args_list.extend(["--jasr-api-url", service_config["jasr_api_url"]])
-            
-        if service_config["jasr_api_key"]:
-            args_list.extend(["--jasr-api-key", service_config["jasr_api_key"]])
-            
-        if service_config["jasr_system_prompt"]:
-            args_list.extend(["--jasr-system-prompt", service_config["jasr_system_prompt"]])
-        
-        # 保存SRT文件
-        args_list.append("--save-srt")
-        
-        # 解析参数
-        args = argparse.ArgumentParser().parse_args(args_list)
-        
-        # 调用原有的main函数处理
+
+        # 使用新的处理函数
         try:
-            # 重定向stdout以捕获输出
-            import sys
-            from io import StringIO
-            old_stdout = sys.stdout
-            sys.stdout = StringIO()
+            result = process_asr_transcription(
+                input_file=temp_file_path,
+                context=context or service_config["context"],
+                dashscope_api_key=service_config["dashscope_api_key"],
+                num_threads=service_config["num_threads"],
+                vad_segment_threshold=service_config["vad_segment_threshold"],
+                tmp_dir=service_config["tmp_dir"],
+                save_srt=service_config["save_srt"],
+                silence=service_config["silence"],
+                service_type=service_config["service_type"],
+                jasr_api_url=service_config["jasr_api_url"],
+                jasr_api_key=service_config["jasr_api_key"],
+                jasr_system_prompt=service_config["jasr_system_prompt"]
+            )
             
-            # 调用处理函数
-            process_audio()
+            # 读取结果文件
+            txt_content = ""
+            srt_content = ""
             
-            # 恢复stdout
-            sys.stdout = old_stdout
+            if os.path.exists(result["save_file"]):
+                with open(result["save_file"], 'r', encoding='utf-8') as f:
+                    txt_content = f.read()
+            
+            if "srt_file" in result and os.path.exists(result["srt_file"]):
+                with open(result["srt_file"], 'r', encoding='utf-8') as f:
+                    srt_content = f.read()
+            
+            if not txt_content and not srt_content:
+                raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
+            
+            return ASRResponse(txt=txt_content, srt=srt_content)
             
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"ASR处理失败: {str(e)}")
-        
-        # 读取结果文件
-        txt_file = os.path.splitext(temp_file_path)[0] + ".txt"
-        srt_file = os.path.splitext(temp_file_path)[0] + ".srt"
-        
-        txt_content = ""
-        srt_content = ""
-        
-        if os.path.exists(txt_file):
-            with open(txt_file, 'r', encoding='utf-8') as f:
-                txt_content = f.read()
-        
-        if os.path.exists(srt_file):
-            with open(srt_file, 'r', encoding='utf-8') as f:
-                srt_content = f.read()
-        
-        if not txt_content and not srt_content:
-            raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
-        
-        return ASRResponse(txt=txt_content, srt=srt_content)
         
     finally:
         # 清理临时文件
@@ -202,70 +170,43 @@ async def process_audio_url(
     """
     if not url:
         raise HTTPException(status_code=400, detail="未提供音频URL")
-    
-    # 准备处理参数
-    args_list = [
-        "--input-file", url,
-        "--num-threads", str(service_config["num_threads"]),
-        "--vad-segment-threshold", str(service_config["vad_segment_threshold"]),
-        "--tmp-dir", service_config["tmp_dir"],
-        "--service-type", service_config["service_type"],
-        "--silence"
-    ]
-    
-    # 添加可选参数
-    if context or service_config["context"]:
-        args_list.extend(["--context", context or service_config["context"]])
-    
-    if service_config["dashscope_api_key"]:
-        args_list.extend(["--dashscope-api-key", service_config["dashscope_api_key"]])
-        
-    if service_config["jasr_api_url"]:
-        args_list.extend(["--jasr-api-url", service_config["jasr_api_url"]])
-        
-    if service_config["jasr_api_key"]:
-        args_list.extend(["--jasr-api-key", service_config["jasr_api_key"]])
-        
-    if service_config["jasr_system_prompt"]:
-        args_list.extend(["--jasr-system-prompt", service_config["jasr_system_prompt"]])
-    
-    # 保存SRT文件
-    args_list.append("--save-srt")
-    
-    # 解析参数
-    args = argparse.ArgumentParser().parse_args(args_list)
-    
-    # 调用原有的main函数处理
+
     try:
-        # 重定向stdout以捕获输出
-        import sys
-        from io import StringIO
-        old_stdout = sys.stdout
-        sys.stdout = StringIO()
+        # 使用新的处理函数
+        result = process_asr_transcription(
+            input_file=url,
+            context=context or service_config["context"],
+            dashscope_api_key=service_config["dashscope_api_key"],
+            num_threads=service_config["num_threads"],
+            vad_segment_threshold=service_config["vad_segment_threshold"],
+            tmp_dir=service_config["tmp_dir"],
+            save_srt=service_config["save_srt"],
+            silence=service_config["silence"],
+            service_type=service_config["service_type"],
+            jasr_api_url=service_config["jasr_api_url"],
+            jasr_api_key=service_config["jasr_api_key"],
+            jasr_system_prompt=service_config["jasr_system_prompt"]
+        )
         
-        # 调用处理函数
-        process_audio()
+        # 读取结果文件
+        txt_content = ""
+        srt_content = ""
         
-        # 恢复stdout
-        sys.stdout = old_stdout
+        if os.path.exists(result["save_file"]):
+            with open(result["save_file"], 'r', encoding='utf-8') as f:
+                txt_content = f.read()
+        
+        if "srt_file" in result and os.path.exists(result["srt_file"]):
+            with open(result["srt_file"], 'r', encoding='utf-8') as f:
+                srt_content = f.read()
+        
+        if not txt_content and not srt_content:
+            raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
+        
+        return ASRResponse(txt=txt_content, srt=srt_content)
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"ASR处理失败: {str(e)}")
-    
-    # 从URL提取文件名
-    from urllib.parse import urlparse
-    url_path = urlparse(url).path
-    file_name = os.path.basename(url_path) or "audio"
-    
-    # 读取结果文件（这里需要根据实际情况调整路径）
-    # 由于原函数会将结果保存在输入文件同目录下，我们需要找到正确的路径
-    txt_content = ""
-    srt_content = ""
-    
-    # 注意：这里可能需要根据实际文件路径调整
-    # 由于原函数处理的是URL，结果文件会保存在当前工作目录或临时目录
-    
-    return ASRResponse(txt=txt_content, srt=srt_content)
 
 if __name__ == "__main__":
     import uvicorn

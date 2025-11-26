@@ -27,6 +27,9 @@ pip install -r requirements.txt
 export JASR_API_URL="your_jasr_api_url"
 export JASR_API_KEY="your_jasr_api_key"
 
+# export JASR_API_URL=http://114.67.228.119:6017/v1/chat/completions
+# export JASR_API_KEY=19aa4df6-5882-809c-8000-099967893fdc
+
 # 或者 Qwen 服务配置
 export DASHSCOPE_API_KEY="your_dashscope_api_key"
 ```
