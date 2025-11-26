@@ -4,14 +4,16 @@ import srt
 import requests
 import dashscope
 import concurrent.futures
+import os
 
 from tqdm import tqdm
 from datetime import timedelta
 from collections import Counter
 from urllib.parse import urlparse
 from silero_vad import load_silero_vad
-from qwen3_asr_toolkit.qwen3asr import QwenASR
-from qwen3_asr_toolkit.audio_tools import load_audio, process_vad, save_audio_file, WAV_SAMPLE_RATE
+from qwen3asr import QwenASR
+from jasr import JasrASR
+from audio_tools import load_audio, process_vad, save_audio_file, WAV_SAMPLE_RATE
 
 
 def parse_args():
@@ -26,6 +28,10 @@ def parse_args():
     parser.add_argument("--tmp-dir", '-t', type=str, default=os.path.join(os.path.expanduser("~"), "qwen3-asr-cache"), help="Temp directory path")
     parser.add_argument("--save-srt", '-srt', action="store_true", help="Save SRT subtitle file")
     parser.add_argument("--silence", '-s', action="store_true", help="Reduce the output info on the terminal")
+    parser.add_argument("--service-type", type=str, choices=["qwen", "jasr"], default="jasr", help="ASR service type: qwen (QwenASR) or jasr (JasrASR), default: jasr")
+    parser.add_argument("--jasr-api-url", type=str, help="JASR API service URL (overrides JASR_API_URL env var)")
+    parser.add_argument("--jasr-api-key", type=str, help="JASR API key (overrides JASR_API_KEY env var)")
+    parser.add_argument("--jasr-system-prompt", type=str, default="返回音频对应的准确文本，并且不要输出冗余信息。", help="System prompt for JASR service")
     return parser.parse_args()
 
 
@@ -39,6 +45,10 @@ def main():
     tmp_dir = args.tmp_dir
     save_srt = args.save_srt
     silence = args.silence
+    service_type = args.service_type
+    jasr_api_url = args.jasr_api_url
+    jasr_api_key = args.jasr_api_key
+    jasr_system_prompt = args.jasr_system_prompt
 
     # check if input file exists
     if input_file.startswith(("http://", "https://")):
@@ -51,18 +61,38 @@ def main():
     elif not os.path.exists(input_file):
         raise FileNotFoundError(f"Input file \"{input_file}\" does not exist!")
 
-    if dashscope_api_key:
-        dashscope.api_key = dashscope_api_key
+    # 根据service_type初始化不同的ASR服务
+    if service_type == "qwen":
+        if dashscope_api_key:
+            dashscope.api_key = dashscope_api_key
+        else:
+            assert "DASHSCOPE_API_KEY" in os.environ, f"Please set DASHSCOPE_API_KEY as an environment variable, or specify it with '-key' argument"
+        asr_service = QwenASR(model="qwen3-asr-flash")
+        service_name = "Qwen3-ASR-Flash"
+    elif service_type == "jasr":
+        # 设置JASR环境变量
+        if jasr_api_url:
+            os.environ["JASR_API_URL"] = jasr_api_url
+        if jasr_api_key:
+            os.environ["JASR_API_KEY"] = jasr_api_key
+        
+        # 检查必要的JASR配置
+        if not os.environ.get("JASR_API_URL") and not jasr_api_url:
+            raise ValueError("Please set JASR_API_URL as an environment variable, or specify it with '--jasr-api-url' argument")
+        if not os.environ.get("JASR_API_KEY") and not jasr_api_key:
+            raise ValueError("Please set JASR_API_KEY as an environment variable, or specify it with '--jasr-api-key' argument")
+        
+        asr_service = JasrASR(model="Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
+        service_name = "JASR"
     else:
-        assert "DASHSCOPE_API_KEY" in os.environ, f"Please set DASHSCOPE_API_KEY as an environment variable, or specify it with '-key' argument"
-
-    qwen3asr = QwenASR(model="qwen3-asr-flash")
+        raise ValueError(f"Unsupported service type: {service_type}")
 
     wav = load_audio(input_file)
     if not silence:
         print(f"Loaded wav duration: {len(wav) / WAV_SAMPLE_RATE:.2f}s")
 
     # Segment wav exceeding 3 minutes
+    # TODO: 时长秒数改为配置
     if len(wav) / WAV_SAMPLE_RATE >= 180:
         if not silence:
             print(f"Wav duration is longer than 3 min, initializing Silero VAD model for segmenting...")
@@ -84,16 +114,16 @@ def main():
         save_audio_file(wav_data, wav_path)
         wav_path_list.append(wav_path)
 
-    # Multithread call qwen3-asr-flash api
+    # Multithread call ASR api
     results = []
     languages = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=num_threads) as executor:
         future_dict = {
-            executor.submit(qwen3asr.asr, wav_path, context): idx
+            executor.submit(asr_service.asr, wav_path, context): idx
             for idx, wav_path in enumerate(wav_path_list)
         }
         if not silence:
-            pbar = tqdm(total=len(future_dict), desc="Calling Qwen3-ASR-Flash API")
+            pbar = tqdm(total=len(future_dict), desc=f"Calling {service_name} API")
         for future in concurrent.futures.as_completed(future_dict):
             idx = future_dict[future]
             language, recog_text = future.result()
@@ -126,7 +156,7 @@ def main():
         f.write(language + '\n')
         f.write(full_text + '\n')
 
-    print(f"Full transcription of \"{input_file}\" from Qwen3-ASR-Flash API saved to \"{save_file}\"!")
+    print(f"Full transcription of \"{input_file}\" from {service_name} API saved to \"{save_file}\"!")
 
     # Save subtitles to local SRT file
     if args.save_srt:
@@ -144,7 +174,7 @@ def main():
         final_srt_content = srt.compose(subtitles)
         with open(os.path.splitext(save_file)[0] + ".srt", 'w') as f:
             f.write(final_srt_content)
-    print(f"SRT subtitles of \"{input_file}\" from Qwen3-ASR-Flash API saved to \"{save_dir}\"!")
+    print(f"SRT subtitles of \"{input_file}\" from {service_name} API saved to \"{os.path.splitext(save_file)[0]}.srt\"!")
 
 
 if __name__ == '__main__':

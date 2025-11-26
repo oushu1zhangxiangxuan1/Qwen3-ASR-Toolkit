@@ -7,5 +7,5 @@ tqdm
 setuptools
 wheel
 requests
-urllib
+# urllib
 srt
