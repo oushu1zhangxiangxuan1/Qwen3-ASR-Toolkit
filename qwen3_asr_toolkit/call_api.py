@@ -4,8 +4,10 @@ import srt
 import requests
 import dashscope
 import concurrent.futures
-import os
+import re
+import uuid
 
+from datetime import datetime
 from tqdm import tqdm
 from datetime import timedelta
 from collections import Counter
@@ -50,12 +52,18 @@ def main():
     jasr_api_key = args.jasr_api_key
     jasr_system_prompt = args.jasr_system_prompt
 
+    input_file = "http://114.67.228.119:6014/api/v1/download-shared-object/aHR0cDovLzEyNy4wLjAuMTo5MDAwL3Rlc3QvWkhfMl8yLndhdj9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPVhWUUxaSFBBSFMxTjVUWE03Q0pXJTJGMjAyNTExMjYlMkZ1cy1lYXN0LTElMkZzMyUyRmF3czRfcmVxdWVzdCZYLUFtei1EYXRlPTIwMjUxMTI2VDA5MTgxMlomWC1BbXotRXhwaXJlcz00MzIwMCZYLUFtei1TZWN1cml0eS1Ub2tlbj1leUpoYkdjaU9pSklVelV4TWlJc0luUjVjQ0k2SWtwWFZDSjkuZXlKaFkyTmxjM05MWlhraU9pSllWbEZNV2toUVFVaFRNVTQxVkZoTk4wTktWeUlzSW1WNGNDSTZNVGMyTkRFNU1ERXpNU3dpY0dGeVpXNTBJam9pYldsdWFXOWhaRzFwYmlKOS5WZllzcHp1d2lGb0xTVW91Ml81bVUxeG00aUZSY1Q5a2VSaHFkNDM4ZDdBeXl5aVB0NDVrLTEyMk5ScWxTaElvbXo0cFFld1drdmY2ZFNJYkRaTGJpUSZYLUFtei1TaWduZWRIZWFkZXJzPWhvc3QmdmVyc2lvbklkPW51bGwmWC1BbXotU2lnbmF0dXJlPWU1MTZjNTJmMzUzNTU4MzYyM2UxNTYxM2E3MmY0OGY0MGMwN2FlNzZlMjk2OTYxMDdmMGE5ZDc1MGRiNDY3MmM"
+
+    wav_name = None
     # check if input file exists
     if input_file.startswith(("http://", "https://")):
         try:
-            response = requests.head(input_file, allow_redirects=True, timeout=5)
+            response = requests.get(input_file, allow_redirects=True, timeout=5)
             if response.status_code >= 400:
                 raise FileNotFoundError(f"returned status code {response.status_code}")
+            content_disposition = response.headers.get('Content-Disposition')
+            if content_disposition:
+                wav_name = re.findall('filename="?([^"]+)"?', content_disposition)[0]
         except Exception as e:
             raise FileNotFoundError(f"HTTP link {input_file} does not exist or is inaccessible: {str(e)}")
     elif not os.path.exists(input_file):
@@ -104,8 +112,9 @@ def main():
         wav_list = [(0, len(wav), wav)]
 
     # Save processed audio to tmp dir
-    wav_name = os.path.basename(input_file)
-    wav_dir_name = os.path.splitext(wav_name)[0]
+    if not wav_name:
+        wav_name = os.path.basename(input_file)
+    wav_dir_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{str(uuid.uuid4())[:8]}"
     save_dir = os.path.join(tmp_dir, wav_dir_name)
 
     wav_path_list = []
@@ -144,13 +153,14 @@ def main():
         print(f"Full Transcription: {full_text}")
 
     # Delete tmp save dir
-    os.system(f"rm -rf {save_dir}")
+    # os.system(f"rm -rf {save_dir}")
 
     # Save full text to local file
-    if os.path.exists(input_file):
-        save_file = os.path.splitext(input_file)[0] + ".txt"
-    else:
-        save_file = os.path.splitext(urlparse(input_file).path)[0].split('/')[-1] + '.txt'
+    save_file = os.path.join(save_dir, os.path.splitext(wav_name)[0] + ".txt")
+    # if os.path.exists(input_file):
+    #     save_file = os.path.splitext(wav_file_abspath)[0] + ".txt"
+    # else:
+    #     save_file = os.path.splitext(urlparse(wav_file_abspath).path)[0].split('/')[-1] + '.txt'
 
     with open(save_file, 'w') as f:
         f.write(language + '\n')

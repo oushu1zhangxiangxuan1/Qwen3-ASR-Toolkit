@@ -4,9 +4,10 @@ import srt
 import requests
 import dashscope
 import concurrent.futures
-import sys
-from io import StringIO
+import re 
+import uuid
 
+from datetime import datetime
 from tqdm import tqdm
 from datetime import timedelta
 from collections import Counter
@@ -63,9 +64,12 @@ def process_asr_transcription(
     # 检查输入文件是否存在
     if input_file.startswith(("http://", "https://")):
         try:
-            response = requests.head(input_file, allow_redirects=True, timeout=5)
+            response = requests.get(input_file, allow_redirects=True, timeout=5)
             if response.status_code >= 400:
                 raise FileNotFoundError(f"returned status code {response.status_code}")
+            content_disposition = response.headers.get('Content-Disposition')
+            if content_disposition:
+                wav_name = re.findall('filename="?([^"]+)"?', content_disposition)[0]
         except Exception as e:
             raise FileNotFoundError(f"HTTP link {input_file} does not exist or is inaccessible: {str(e)}")
     elif not os.path.exists(input_file):
@@ -81,6 +85,7 @@ def process_asr_transcription(
         service_name = "Qwen3-ASR-Flash"
     elif service_type == "jasr":
         # 设置JASR环境变量
+        # TODO: 修复这里的逻辑问题
         if jasr_api_url:
             os.environ["JASR_API_URL"] = jasr_api_url
         if jasr_api_key:
@@ -114,8 +119,9 @@ def process_asr_transcription(
         wav_list = [(0, len(wav), wav)]
 
     # Save processed audio to tmp dir
-    wav_name = os.path.basename(input_file)
-    wav_dir_name = os.path.splitext(wav_name)[0]
+    if not wav_name:
+        wav_name = os.path.basename(input_file)
+    wav_dir_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{str(uuid.uuid4())[:8]}"
     save_dir = os.path.join(tmp_dir, wav_dir_name)
 
     wav_path_list = []
@@ -154,13 +160,14 @@ def process_asr_transcription(
         print(f"Full Transcription: {full_text}")
 
     # Delete tmp save dir
-    os.system(f"rm -rf {save_dir}")
+    # os.system(f"rm -rf {save_dir}")
 
     # Save full text to local file
-    if os.path.exists(input_file):
-        save_file = os.path.splitext(input_file)[0] + ".txt"
-    else:
-        save_file = os.path.splitext(urlparse(input_file).path)[0].split('/')[-1] + '.txt'
+    save_file = os.path.join(save_dir, os.path.splitext(wav_name)[0] + ".txt")
+    # if os.path.exists(input_file):
+    #     save_file = os.path.splitext(wav_file_abspath)[0] + ".txt"
+    # else:
+    #     save_file = os.path.splitext(urlparse(wav_file_abspath).path)[0].split('/')[-1] + '.txt'
 
     with open(save_file, 'w') as f:
         f.write(language + '\n')

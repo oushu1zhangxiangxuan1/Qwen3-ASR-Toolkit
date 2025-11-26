@@ -181,4 +181,5 @@ cython_debug/
 test/
 
 .vscode
+.joycode
 .python-version

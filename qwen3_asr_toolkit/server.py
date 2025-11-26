@@ -17,6 +17,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
+# TODO: 通过配置文件初始化
 # 全局配置变量
 service_config = {
     "context": "",
@@ -27,8 +28,8 @@ service_config = {
     "save_srt": True,  # 默认保存SRT
     "silence": True,   # 默认静默模式
     "service_type": "jasr",
-    "jasr_api_url": None,
-    "jasr_api_key": None,
+    "jasr_api_url": "http://114.67.228.119:6017/v1/chat/completions",
+    "jasr_api_key": "19aa4df6-5882-809c-8000-099967893fdc",
     "jasr_system_prompt": "返回音频对应的准确文本，并且不要输出冗余信息。"
 }
 
