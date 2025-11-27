@@ -96,7 +96,7 @@ def process_asr_transcription(
             raise ValueError("Please set JASR_API_URL as an environment variable, or specify it with '--jasr-api-url' argument")
         if not os.environ.get("JASR_API_KEY") and not jasr_api_key:
             raise ValueError("Please set JASR_API_KEY as an environment variable, or specify it with '--jasr-api-key' argument")
-        
+        # TODO: 每次请求前，打印远端URL
         asr_service = JasrASR(model="Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
         service_name = "JASR"
     else:

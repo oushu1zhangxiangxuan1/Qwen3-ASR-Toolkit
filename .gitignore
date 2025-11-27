@@ -183,3 +183,4 @@ test/
 .vscode
 .joycode
 .python-version
+cache
