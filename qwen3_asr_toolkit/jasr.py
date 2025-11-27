@@ -142,6 +142,7 @@ class JasrASR:
                     {
                         "role": "user",
                         "content": [
+                            {"type": "text", "text": self.system_prompt},
                             {"type": "audio_url", "audio_url": {"url": wav_url}}
                         ]
                     }

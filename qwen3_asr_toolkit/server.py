@@ -11,8 +11,8 @@ import requests
 from dotenv import load_dotenv
 
 # 导入新的ASR处理函数
-from service import process_asr_transcription
-from logging_config import get_logger, log_exception
+from qwen3_asr_toolkit.service import process_asr_transcription
+from qwen3_asr_toolkit.logging_config import get_logger, log_exception
 
 # 获取日志记录器
 logger = get_logger(__name__)
