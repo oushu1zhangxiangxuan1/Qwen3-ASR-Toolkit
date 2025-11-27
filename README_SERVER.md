@@ -2,6 +2,8 @@
 
 基于 FastAPI 的 ASR 音频转文字 API 服务。
 
+- 音频文件限制: 小于40min 且 小于600M
+
 ## 功能特性
 
 - 🚀 FastAPI 高性能 Web 服务

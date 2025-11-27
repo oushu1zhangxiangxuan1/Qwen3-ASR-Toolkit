@@ -12,6 +12,10 @@ from dotenv import load_dotenv
 
 # 导入新的ASR处理函数
 from service import process_asr_transcription
+from logging_config import get_logger, log_exception
+
+# 获取日志记录器
+logger = get_logger(__name__)
 
 app = FastAPI(
     title="ASR API Service",
@@ -54,55 +58,55 @@ service_config = {
 
 def validate_and_print_config():
     """验证配置并打印所有参数"""
-    print("🔍 正在验证ASR服务配置...")
-    print("=" * 50)
+    logger.info("🔍 正在验证ASR服务配置...")
+    logger.info("=" * 50)
     
     # 打印所有配置参数
-    print("📋 当前配置参数:")
+    logger.info("📋 当前配置参数:")
     for key, value in service_config.items():
         if key in ['dashscope_api_key', 'jasr_api_key'] and value:
             # 对敏感信息进行脱敏处理
             display_value = "***" + str(value)[-4:] if len(str(value)) > 4 else "***"
         else:
             display_value = value
-        print(f"  {key}: {display_value}")
+        logger.info(f"  {key}: {display_value}")
     
-    print("=" * 50)
+    logger.info("=" * 50)
     
     # 根据服务类型进行验证
     service_type = service_config["service_type"]
     
     if service_type == "jasr":
-        print("🔍 验证JASR服务配置...")
+        logger.info("🔍 验证JASR服务配置...")
         
         # 检查JASR_API_URL
         if not service_config["jasr_api_url"]:
-            print("❌ 错误: JASR_API_URL 未配置")
-            print("💡 请设置 JASR_API_URL 环境变量或在 .env 文件中配置")
+            logger.error("❌ 错误: JASR_API_URL 未配置")
+            logger.info("💡 请设置 JASR_API_URL 环境变量或在 .env 文件中配置")
             return False
         
         # 检查JASR_API_KEY
         if not service_config["jasr_api_key"]:
-            print("⚠️  警告: JASR_API_KEY 未配置")
-            print("💡 建议设置 JASR_API_KEY 环境变量或在 .env 文件中配置")
-            print("   服务将继续运行，但可能无法正常工作")
+            logger.warning("⚠️  警告: JASR_API_KEY 未配置")
+            logger.info("💡 建议设置 JASR_API_KEY 环境变量或在 .env 文件中配置")
+            logger.info("   服务将继续运行，但可能无法正常工作")
         
-        print("✅ JASR服务配置验证完成")
+        logger.info("✅ JASR服务配置验证完成")
         
     elif service_type == "qwen":
-        print("🔍 验证Qwen服务配置...")
+        logger.info("🔍 验证Qwen服务配置...")
         
         # 检查DASHSCOPE_API_KEY
         if not service_config["dashscope_api_key"]:
-            print("❌ 错误: DASHSCOPE_API_KEY 未配置")
-            print("💡 请设置 DASHSCOPE_API_KEY 环境变量或在 .env 文件中配置")
+            logger.error("❌ 错误: DASHSCOPE_API_KEY 未配置")
+            logger.info("💡 请设置 DASHSCOPE_API_KEY 环境变量或在 .env 文件中配置")
             return False
         
-        print("✅ Qwen服务配置验证完成")
+        logger.info("✅ Qwen服务配置验证完成")
         
     else:
-        print(f"❌ 错误: 未知的服务类型 '{service_type}'")
-        print("💡 支持的服务类型: 'jasr', 'qwen'")
+        logger.error(f"❌ 错误: 未知的服务类型 '{service_type}'")
+        logger.info("💡 支持的服务类型: 'jasr', 'qwen'")
         return False
     
     # 检查临时目录
@@ -110,12 +114,12 @@ def validate_and_print_config():
     if not os.path.exists(tmp_dir):
         try:
             os.makedirs(tmp_dir, exist_ok=True)
-            print(f"✅ 临时目录已创建: {tmp_dir}")
+            logger.info(f"✅ 临时目录已创建: {tmp_dir}")
         except Exception as e:
-            print(f"⚠️  警告: 无法创建临时目录 {tmp_dir}: {e}")
-            print("   将使用系统临时目录")
+            logger.warning(f"⚠️  警告: 无法创建临时目录 {tmp_dir}: {e}")
+            logger.info("   将使用系统临时目录")
     
-    print("✅ 配置验证完成，服务配置有效")
+    logger.info("✅ 配置验证完成，服务配置有效")
     return True
 
 class ASRResponse(BaseModel):
@@ -229,6 +233,7 @@ async def process_audio_file(
             return ASRResponse(txt=txt_content, srt=srt_content)
             
         except Exception as e:
+            log_exception(logger, e, "ASR处理失败")
             raise HTTPException(status_code=500, detail=f"ASR处理失败: {str(e)}")
         
     finally:
@@ -292,6 +297,7 @@ async def process_audio_url(
         return ASRResponse(txt=txt_content, srt=srt_content)
         
     except Exception as e:
+        log_exception(logger, e, "ASR处理失败")
         raise HTTPException(status_code=500, detail=f"ASR处理失败: {str(e)}")
 
 if __name__ == "__main__":
@@ -299,13 +305,13 @@ if __name__ == "__main__":
     
     # 启动前验证配置
     if not validate_and_print_config():
-        print("\n❌ 配置验证失败，服务启动终止")
+        logger.error("\n❌ 配置验证失败，服务启动终止")
         sys.exit(1)
     
-    print("\n🚀 正在启动ASR API服务...")
-    print(f"📡 服务地址: http://0.0.0.0:8000")
-    print(f"📖 API文档: http://0.0.0.0:8000/docs")
-    print("=" * 50)
+    logger.info("\n🚀 正在启动ASR API服务...")
+    logger.info(f"📡 服务地址: http://0.0.0.0:8000")
+    logger.info(f"📖 API文档: http://0.0.0.0:8000/docs")
+    logger.info("=" * 50)
     
     try:
         uvicorn.run(app, host="0.0.0.0", port=8000)

@@ -4,7 +4,7 @@ import srt
 import requests
 import dashscope
 import concurrent.futures
-import re 
+import re
 import uuid
 
 from datetime import datetime
@@ -16,7 +16,12 @@ from silero_vad import load_silero_vad
 from qwen3asr import QwenASR
 from jasr import JasrASR
 from audio_tools import load_audio, process_vad, save_audio_file, WAV_SAMPLE_RATE
+from logging_config import get_logger, log_exception
+from urllib.parse import unquote
 
+
+# 获取日志记录器
+logger = get_logger(__name__)
 
 def process_asr_transcription(
     input_file: str,
@@ -30,7 +35,8 @@ def process_asr_transcription(
     service_type: str = "jasr",
     jasr_api_url: str = None,
     jasr_api_key: str = None,
-    jasr_system_prompt: str = "返回音频对应的准确文本，并且不要输出冗余信息。"
+    jasr_system_prompt: str = "返回音频对应的准确文本，并且不要输出冗余信息。",
+    max_audio_duration: int = 180
 ):
     """
     处理ASR转录的核心函数
@@ -48,6 +54,7 @@ def process_asr_transcription(
         jasr_api_url: JASR API服务URL
         jasr_api_key: JASR API密钥
         jasr_system_prompt: JASR服务的系统提示
+        max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
     
     Returns:
         dict: 包含转录结果的字典
@@ -59,8 +66,9 @@ def process_asr_transcription(
     
     # 设置默认临时目录
     if tmp_dir is None:
-        tmp_dir = os.path.join(os.path.expanduser("~"), "qwen3-asr-cache")
-    
+        tmp_dir = os.path.join(os.path.expanduser("~"), "asr-cache")
+
+    wav_name = None
     # 检查输入文件是否存在
     if input_file.startswith(("http://", "https://")):
         try:
@@ -70,6 +78,7 @@ def process_asr_transcription(
             content_disposition = response.headers.get('Content-Disposition')
             if content_disposition:
                 wav_name = re.findall('filename="?([^"]+)"?', content_disposition)[0]
+                wav_name = unquote(wav_name)
         except Exception as e:
             raise FileNotFoundError(f"HTTP link {input_file} does not exist or is inaccessible: {str(e)}")
     elif not os.path.exists(input_file):
@@ -84,37 +93,26 @@ def process_asr_transcription(
         asr_service = QwenASR(model="qwen3-asr-flash")
         service_name = "Qwen3-ASR-Flash"
     elif service_type == "jasr":
-        # 设置JASR环境变量
-        # TODO: 修复这里的逻辑问题
-        if jasr_api_url:
-            os.environ["JASR_API_URL"] = jasr_api_url
-        if jasr_api_key:
-            os.environ["JASR_API_KEY"] = jasr_api_key
-        
-        # 检查必要的JASR配置
-        if not os.environ.get("JASR_API_URL") and not jasr_api_url:
-            raise ValueError("Please set JASR_API_URL as an environment variable, or specify it with '--jasr-api-url' argument")
-        if not os.environ.get("JASR_API_KEY") and not jasr_api_key:
-            raise ValueError("Please set JASR_API_KEY as an environment variable, or specify it with '--jasr-api-key' argument")
-        # TODO: 每次请求前，打印远端URL
         asr_service = JasrASR(model="Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
         service_name = "JASR"
+        # 打印远端URL（仅在非静默模式下）
+        if not silence:
+            logger.info(f"Using JASR API URL: {jasr_api_url or 'default'}")
     else:
         raise ValueError(f"Unsupported service type: {service_type}")
 
     wav = load_audio(input_file)
     if not silence:
-        print(f"Loaded wav duration: {len(wav) / WAV_SAMPLE_RATE:.2f}s")
+        logger.info(f"Loaded wav duration: {len(wav) / WAV_SAMPLE_RATE:.2f}s")
 
-    # Segment wav exceeding 3 minutes
-    # TODO: 时长秒数改为配置
-    if len(wav) / WAV_SAMPLE_RATE >= 180:
+    # Segment wav exceeding max_audio_duration seconds
+    if len(wav) / WAV_SAMPLE_RATE >= max_audio_duration:
         if not silence:
-            print(f"Wav duration is longer than 3 min, initializing Silero VAD model for segmenting...")
+            logger.info(f"Wav duration is longer than {max_audio_duration} seconds, initializing Silero VAD model for segmenting...")
         worker_vad_model = load_silero_vad(onnx=True)
         wav_list = process_vad(wav, worker_vad_model, segment_threshold_s=vad_segment_threshold)
         if not silence:
-            print(f"Segmenting done, total segments: {len(wav_list)}")
+            logger.info(f"Segmenting done, total segments: {len(wav_list)}")
     else:
         wav_list = [(0, len(wav), wav)]
 
@@ -142,11 +140,17 @@ def process_asr_transcription(
             pbar = tqdm(total=len(future_dict), desc=f"Calling {service_name} API")
         for future in concurrent.futures.as_completed(future_dict):
             idx = future_dict[future]
-            language, recog_text = future.result()
-            results.append((idx, recog_text))
-            languages.append(language)
-            if not silence:
-                pbar.update(1)
+            try:
+                language, recog_text = future.result()
+                results.append((idx, recog_text))
+                languages.append(language)
+                if not silence:
+                    pbar.update(1)
+            except Exception as e:
+                logger.error(f"处理音频段 {idx} 时发生错误")
+                log_exception(logger, e)
+                if not silence:
+                    pbar.update(1)
         if not silence:
             pbar.close()
 
@@ -156,8 +160,8 @@ def process_asr_transcription(
     language = Counter(languages).most_common(1)[0][0]
 
     if not silence:
-        print(f"Detected Language: {language}")
-        print(f"Full Transcription: {full_text}")
+        logger.info(f"Detected Language: {language}")
+        logger.info(f"Full Transcription: {full_text}")
 
     # Delete tmp save dir
     # os.system(f"rm -rf {save_dir}")
@@ -174,7 +178,7 @@ def process_asr_transcription(
         f.write(full_text + '\n')
 
     if not silence:
-        print(f"Full transcription of \"{input_file}\" from {service_name} API saved to \"{save_file}\"!")
+        logger.info(f"Full transcription of \"{input_file}\" from {service_name} API saved to \"{save_file}\"!")
 
     result = {
         "language": language,
@@ -201,7 +205,7 @@ def process_asr_transcription(
             f.write(final_srt_content)
         
         if not silence:
-            print(f"SRT subtitles of \"{input_file}\" from {service_name} API saved to \"{srt_file}\"!")
+            logger.info(f"SRT subtitles of \"{input_file}\" from {service_name} API saved to \"{srt_file}\"!")
         
         result["srt_file"] = srt_file
 
@@ -212,20 +216,21 @@ def process_asr_transcription(
 if __name__ == "__main__":
     def parse_args():
         parser = argparse.ArgumentParser(
-            description="Python toolkit for the Qwen3-ASR API—parallel high‑throughput calls, robust long‑audio transcription, multi‑sample‑rate support."
+            description="Python toolkit for the ASR API—parallel high‑throughput calls, robust long‑audio transcription, multi‑sample‑rate support."
         )
         parser.add_argument("--input-file", '-i', type=str, required=True, help="Input media file path")
         parser.add_argument("--context", '-c', type=str, default="", help="Any text context content for Qwen3-ASR-Flash")
         parser.add_argument("--dashscope-api-key", '-key', type=str, help="DashScope API key")
         parser.add_argument("--num-threads", '-j', type=int, default=4, help="Number of threads to use for parallel calls")
         parser.add_argument("--vad-segment-threshold", '-d', type=int, default=120, help="Segment threshold seconds for VAD")
-        parser.add_argument("--tmp-dir", '-t', type=str, default=os.path.join(os.path.expanduser("~"), "qwen3-asr-cache"), help="Temp directory path")
+        parser.add_argument("--tmp-dir", '-t', type=str, default=os.path.join(os.path.expanduser("~"), "asr-cache"), help="Temp directory path")
         parser.add_argument("--save-srt", '-srt', action="store_true", help="Save SRT subtitle file")
         parser.add_argument("--silence", '-s', action="store_true", help="Reduce the output info on the terminal")
         parser.add_argument("--service-type", type=str, choices=["qwen", "jasr"], default="jasr", help="ASR service type: qwen (QwenASR) or jasr (JasrASR), default: jasr")
         parser.add_argument("--jasr-api-url", type=str, help="JASR API service URL (overrides JASR_API_URL env var)")
         parser.add_argument("--jasr-api-key", type=str, help="JASR API key (overrides JASR_API_KEY env var)")
         parser.add_argument("--jasr-system-prompt", type=str, default="返回音频对应的准确文本，并且不要输出冗余信息。", help="System prompt for JASR service")
+        parser.add_argument("--max-audio-duration", type=int, default=180, help="Maximum audio duration in seconds before VAD segmentation (default: 180)")
         return parser.parse_args()
 
     args = parse_args()
@@ -243,9 +248,10 @@ if __name__ == "__main__":
         service_type=args.service_type,
         jasr_api_url=args.jasr_api_url,
         jasr_api_key=args.jasr_api_key,
-        jasr_system_prompt=args.jasr_system_prompt
+        jasr_system_prompt=args.jasr_system_prompt,
+        max_audio_duration=args.max_audio_duration
     )
     
-    print(f"ASR处理完成！结果保存在: {result['save_file']}")
+    logger.info(f"ASR处理完成！结果保存在: {result['save_file']}")
     if 'srt_file' in result:
-        print(f"SRT字幕文件保存在: {result['srt_file']}")
+        logger.info(f"SRT字幕文件保存在: {result['srt_file']}")

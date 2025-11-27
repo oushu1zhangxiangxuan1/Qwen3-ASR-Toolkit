@@ -6,7 +6,11 @@ import json
 import base64
 
 from pydub import AudioSegment
+from logging_config import get_logger, log_exception
 
+
+# 获取日志记录器
+logger = get_logger(__name__)
 
 MAX_API_RETRY = 10
 API_RETRY_SLEEP = (1, 2)
@@ -126,6 +130,9 @@ class JasrASR:
         # Submit the ASR task using custom API
         for _ in range(MAX_API_RETRY):
             try:
+                # 打印JASR API URL（在请求前打印）
+                logger.info(f"正在请求JASR API: {self.api_url}")
+                
                 # 构建请求数据
                 messages = [
                     {
@@ -133,7 +140,7 @@ class JasrASR:
                         "content": self.system_prompt
                     },
                     {
-                        "role": "user", 
+                        "role": "user",
                         "content": [
                             {"type": "audio_url", "audio_url": {"url": wav_url}}
                         ]
@@ -178,16 +185,18 @@ class JasrASR:
                 return language, self.post_text_process(recog_text)
                 
             except Exception as e:
-                print(f"Retry {_ + 1}...  {wav_url}\n{e}")
+                logger.warning(f"Retry {_ + 1}...  {wav_url}\n{e}")
                 if _ == MAX_API_RETRY - 1:  # 最后一次重试
+                    log_exception(logger, e, f"{wav_url} 任务失败")
                     raise Exception(f"{wav_url} task failed!\n{e}")
                 
             time.sleep(random.uniform(*API_RETRY_SLEEP))
         
+        log_exception(logger, Exception(f"{wav_url} task failed after {MAX_API_RETRY} retries!"))
         raise Exception(f"{wav_url} task failed after {MAX_API_RETRY} retries!")
 
 
 if __name__ == "__main__":
     jasr_asr = JasrASR(model="Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit")
     asr_text = jasr_asr.asr(wav_url="/path/to/your/wav_file.wav")
-    print(asr_text)
+    logger.info(f"ASR结果: {asr_text}")

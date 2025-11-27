@@ -6,9 +6,13 @@ import numpy as np
 import soundfile as sf
 
 from silero_vad import get_speech_timestamps
+from logging_config import get_logger, log_exception
 
 
 WAV_SAMPLE_RATE = 16000
+
+# 获取日志记录器
+logger = get_logger(__name__)
 
 
 def load_audio(file_path: str) -> np.ndarray:
@@ -19,7 +23,7 @@ def load_audio(file_path: str) -> np.ndarray:
         wav_data, _ = librosa.load(file_path, sr=WAV_SAMPLE_RATE, mono=True)
         return wav_data
     except Exception as e:
-        print(e)
+        logger.warning(f"librosa加载音频失败: {e}")
         # After librosa fails, use a more powerful ffmpeg as a backup.
         try:
             command = [
@@ -39,13 +43,17 @@ def load_audio(file_path: str) -> np.ndarray:
             stdout_data, stderr_data = process.communicate()
 
             if process.returncode != 0:
-                raise RuntimeError(f"FFmpeg error processing local file: {stderr_data.decode('utf-8', errors='ignore')}")
+                error_msg = stderr_data.decode('utf-8', errors='ignore')
+                logger.error(f"FFmpeg处理本地文件错误: {error_msg}")
+                raise RuntimeError(f"FFmpeg error processing local file: {error_msg}")
 
             with io.BytesIO(stdout_data) as data_io:
                 wav_data, sr = sf.read(data_io, dtype='float32')
 
+            logger.info(f"使用FFmpeg成功加载音频文件: {file_path}")
             return wav_data
         except Exception as ffmpeg_e:
+            log_exception(logger, ffmpeg_e, f"使用FFmpeg加载音频文件失败: {file_path}")
             raise RuntimeError(f"Failed to load audio from local file '{file_path}' even with ffmpeg. Error: {ffmpeg_e}")
 
 
