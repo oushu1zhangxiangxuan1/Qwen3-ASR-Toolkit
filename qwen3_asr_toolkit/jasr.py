@@ -32,7 +32,7 @@ language_code_mapping = {
 
 
 class JasrASR:
-    def __init__(self, model: str = "Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit", api_url:str = None, api_key:str = None, system_prompt:str = ""):
+    def __init__(self, model: str = "", api_url:str = None, api_key:str = None, system_prompt:str = ""):
         self.model = model
         self.api_url = api_url
         self.api_key = api_key
@@ -106,6 +106,7 @@ class JasrASR:
         return fix_pattern_repeats(text, threshold)
 
     def asr(self, wav_url: str, context: str = ""):
+        origin_wav_url = wav_url
         if not wav_url.startswith("http"):
             assert os.path.exists(wav_url), f"{wav_url} not exists!"
             file_path = wav_url
@@ -153,15 +154,18 @@ class JasrASR:
                     'Authorization': f'Bearer {self.api_key}',
                     'Content-Type': 'application/json'
                 }
+
+                req = {
+                    "messages": messages
+                }
+                if self.model:
+                    req["model"] = self.model
                 
                 # 发送请求
                 response = requests.post(
                     self.api_url,
                     headers=headers,
-                    json={
-                        "messages": messages,
-                        "model": self.model
-                    },
+                    json=req,
                     timeout=300  # 5分钟超时 #TODO: 超时时间改为配置
                 )
                 
@@ -186,15 +190,15 @@ class JasrASR:
                 return language, self.post_text_process(recog_text)
                 
             except Exception as e:
-                logger.warning(f"Retry {_ + 1}...  {wav_url}\n{e}")
+                logger.warning(f"Retry {_ + 1}...  {origin_wav_url}\n{e}")
                 if _ == MAX_API_RETRY - 1:  # 最后一次重试
-                    log_exception(logger, e, f"{wav_url} 任务失败")
-                    raise Exception(f"{wav_url} task failed!\n{e}")
+                    log_exception(logger, e, f"{origin_wav_url} 任务失败")
+                    raise Exception(f"{origin_wav_url} task failed!\n{e}")
                 
             time.sleep(random.uniform(*API_RETRY_SLEEP))
         
-        log_exception(logger, Exception(f"{wav_url} task failed after {MAX_API_RETRY} retries!"))
-        raise Exception(f"{wav_url} task failed after {MAX_API_RETRY} retries!")
+        log_exception(logger, Exception(f"{origin_wav_url} task failed after {MAX_API_RETRY} retries!"))
+        raise Exception(f"{origin_wav_url} task failed after {MAX_API_RETRY} retries!")
 
 
 if __name__ == "__main__":

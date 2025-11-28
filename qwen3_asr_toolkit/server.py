@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, Header
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
@@ -38,7 +38,8 @@ DEFAULT_CONFIG = {
     "service_type": "jasr",
     "jasr_api_url": "http://114.67.228.119:6017/v1/chat/completions",
     "jasr_api_key": "19aa4df6-5882-809c-8000-099967893fdc",
-    "jasr_system_prompt": "返回音频对应的准确文本，并且不要输出冗余信息。"
+    "jasr_system_prompt": "返回音频对应的准确文本，并且不要输出冗余信息。",
+    "api_key": None  # API访问密钥，None表示不启用认证
 }
 
 # 从环境变量加载配置，未配置时使用默认值
@@ -53,7 +54,8 @@ service_config = {
     "service_type": os.getenv("ASR_SERVICE_TYPE", DEFAULT_CONFIG["service_type"]),
     "jasr_api_url": os.getenv("JASR_API_URL", DEFAULT_CONFIG["jasr_api_url"]),
     "jasr_api_key": os.getenv("JASR_API_KEY", DEFAULT_CONFIG["jasr_api_key"]),
-    "jasr_system_prompt": os.getenv("JASR_SYSTEM_PROMPT", DEFAULT_CONFIG["jasr_system_prompt"])
+    "jasr_system_prompt": os.getenv("JASR_SYSTEM_PROMPT", DEFAULT_CONFIG["jasr_system_prompt"]),
+    "api_key": os.getenv("API_KEY", DEFAULT_CONFIG["api_key"])
 }
 
 def validate_and_print_config():
@@ -122,6 +124,31 @@ def validate_and_print_config():
     logger.info("✅ 配置验证完成，服务配置有效")
     return True
 
+# API Key认证依赖函数
+async def verify_api_key(x_api_key: str = Header(None)):
+    """验证API Key"""
+    # 如果未配置API Key，则不启用认证
+    if not service_config.get("api_key"):
+        return True
+    
+    # 如果提供了API Key，验证是否匹配
+    if not x_api_key:
+        logger.warning("⚠️  未提供API Key")
+        raise HTTPException(
+            status_code=401,
+            detail="未提供API Key，请在请求头中添加 X-API-Key"
+        )
+    
+    if x_api_key != service_config["api_key"]:
+        logger.warning(f"⚠️  API Key验证失败: {x_api_key[:8]}...")
+        raise HTTPException(
+            status_code=401,
+            detail="无效的API Key"
+        )
+    
+    logger.info("✅ API Key验证成功")
+    return True
+
 class ASRResponse(BaseModel):
     txt: str
     srt: str
@@ -138,22 +165,31 @@ class ConfigUpdate(BaseModel):
     jasr_system_prompt: Optional[str] = None
 
 @app.get("/")
-def read_root():
+def read_root(
+    _: bool = Depends(verify_api_key)
+):
     return {"message": "ASR API Service is running", "version": "1.0.0"}
 
 @app.get("/health")
-def health_check():
+def health_check(
+    _: bool = Depends(verify_api_key)
+):
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
 
 @app.post("/config", response_model=dict)
-def update_config(config: ConfigUpdate):
+def update_config(
+    config: ConfigUpdate,
+    _: bool = Depends(verify_api_key)
+):
     """更新服务配置"""
     for key, value in config.dict(exclude_none=True).items():
         service_config[key] = value
     return {"message": "配置已更新", "config": service_config}
 
 @app.get("/config", response_model=dict)
-def get_config():
+def get_config(
+    _: bool = Depends(verify_api_key)
+):
     """获取当前服务配置"""
     # 隐藏敏感信息
     safe_config = service_config.copy()
@@ -166,7 +202,8 @@ def get_config():
 @app.post("/asr", response_model=ASRResponse)
 async def process_audio_file(
     file: UploadFile = File(...),
-    context: Optional[str] = Form(None)
+    context: Optional[str] = Form(None),
+    _: bool = Depends(verify_api_key)
 ):
     """
     处理音频文件并返回转录结果
@@ -244,7 +281,8 @@ async def process_audio_file(
 @app.post("/asr/url", response_model=ASRResponse)
 async def process_audio_url(
     url: str = Form(...),
-    context: Optional[str] = Form(None)
+    context: Optional[str] = Form(None),
+    _: bool = Depends(verify_api_key)
 ):
     """
     处理音频URL并返回转录结果

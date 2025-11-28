@@ -93,26 +93,22 @@ def process_asr_transcription(
         asr_service = QwenASR(model="qwen3-asr-flash")
         service_name = "Qwen3-ASR-Flash"
     elif service_type == "jasr":
-        asr_service = JasrASR(model="Qwen3-Omni-30B-A3B-Captioner-AWQ-4bit", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
+        # TODO: 这个model改为配置化
+        asr_service = JasrASR(model="", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
         service_name = "JASR"
         # 打印远端URL（仅在非静默模式下）
-        if not silence:
-            logger.info(f"Using JASR API URL: {jasr_api_url or 'default'}")
+        logger.info(f"Using JASR API URL: {jasr_api_url or 'default'}")
     else:
         raise ValueError(f"Unsupported service type: {service_type}")
 
     wav = load_audio(input_file)
-    if not silence:
-        logger.info(f"Loaded wav duration: {len(wav) / WAV_SAMPLE_RATE:.2f}s")
+    logger.info(f"Loaded wav duration: {len(wav) / WAV_SAMPLE_RATE:.2f}s")
 
     # Segment wav exceeding max_audio_duration seconds
     if len(wav) / WAV_SAMPLE_RATE >= max_audio_duration:
-        if not silence:
-            logger.info(f"Wav duration is longer than {max_audio_duration} seconds, initializing Silero VAD model for segmenting...")
+        logger.info(f"Wav duration is longer than {max_audio_duration} seconds, initializing Silero VAD model for segmenting...")
         worker_vad_model = load_silero_vad(onnx=True)
         wav_list = process_vad(wav, worker_vad_model, segment_threshold_s=vad_segment_threshold)
-        if not silence:
-            logger.info(f"Segmenting done, total segments: {len(wav_list)}")
     else:
         wav_list = [(0, len(wav), wav)]
 

@@ -3,11 +3,15 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
+      args:
+        - TARGETARCH=${TARGETARCH:-amd64}
+        - TARGETVARIANT=${TARGETVARIANT:-}
+    # image: ${TARGETARCH:-amd64}_20251128/asr-toolkit:latest
     image: asr-toolkit:latest
     container_name: asr-service
     hostname: asr-api
     ports:
-      - "8000:8000"
+      - "80:8000"
     environment:
       # Python 配置
       - PYTHONUNBUFFERED=1
@@ -29,6 +33,9 @@ services:
       
       # DashScope API 配置
       - DASHSCOPE_API_KEY=${DASHSCOPE_API_KEY:-}
+      
+      # API 访问认证配置
+      - API_KEY=${API_KEY:-}
     volumes:
       # 临时文件缓存
       - ./tmp:/tmp/asr-cache
@@ -36,6 +43,7 @@ services:
       - ./config:/app/config:ro
       # 日志文件
       - ./logs:/app/logs
+      - ../qwen3_asr_toolkit:/app/qwen3_asr_toolkit
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/health', timeout=5)"]
