@@ -184,3 +184,4 @@ test/
 .joycode
 .python-version
 cache
+sync.sh

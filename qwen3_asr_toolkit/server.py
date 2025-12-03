@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 # 导入新的ASR处理函数
 from qwen3_asr_toolkit.service import process_asr_transcription
 from qwen3_asr_toolkit.logging_config import get_logger, log_exception
+from qwen3_asr_toolkit.segments_processor import SegmentsProcessor
 
 # 获取日志记录器
 logger = get_logger(__name__)
@@ -42,8 +43,13 @@ DEFAULT_CONFIG = {
     "api_key": None,  # API访问密钥，None表示不启用认证
     "min_speech_duration_ms": 1500,
     "min_silence_duration_ms": 500,
-    "max_audio_duration": 180
+    "max_audio_duration": 180,
+    "need_segments": False,
+    "llm_url": None,
+    "llm_model": None,
+    "llm_key": None
 }
+# TODO: need_segments 为true的时候，check llm_url必须要配置
 
 # 从环境变量加载配置，未配置时使用默认值
 service_config = {
@@ -61,7 +67,11 @@ service_config = {
     "api_key": os.getenv("API_KEY", DEFAULT_CONFIG["api_key"]),
     "min_speech_duration_ms": int(os.getenv("ASR_MIN_SPEECH_DURATION_MS", DEFAULT_CONFIG["min_speech_duration_ms"])),
     "min_silence_duration_ms": int(os.getenv("ASR_MIN_SILENCE_DURATION_MS", DEFAULT_CONFIG["min_silence_duration_ms"])),
-    "max_audio_duration": int(os.getenv("ASR_MAX_AUDIO_DURATION", DEFAULT_CONFIG["max_audio_duration"]))
+    "max_audio_duration": int(os.getenv("ASR_MAX_AUDIO_DURATION", DEFAULT_CONFIG["max_audio_duration"])),
+    "need_segments": os.getenv("NEED_SEGMENTS", str(DEFAULT_CONFIG["need_segments"])).lower() == "true",
+    "llm_url": os.getenv("LLM_URL", DEFAULT_CONFIG["llm_url"]),
+    "llm_model": os.getenv("LLM_MODEL", DEFAULT_CONFIG["llm_model"]),
+    "llm_key": os.getenv("LLM_KEY", DEFAULT_CONFIG["llm_key"])
 }
 
 def validate_and_print_config():
@@ -159,6 +169,23 @@ class ASRResponse(BaseModel):
     txt: str
     srt: str
     
+class SRTSegment(BaseModel):
+    start_time: str
+    end_time: str
+    content: str
+
+class Segment(BaseModel):
+    start_time: str
+    end_time: str
+    summary: str
+    srt: list[SRTSegment]
+
+class ASRResponseV2(BaseModel):
+    txt: str
+    srt: str
+    summary: str
+    segments: list[Segment]
+    
 class ConfigUpdate(BaseModel):
     context: Optional[str] = None
     dashscope_api_key: Optional[str] = None
@@ -169,6 +196,10 @@ class ConfigUpdate(BaseModel):
     jasr_api_url: Optional[str] = None
     jasr_api_key: Optional[str] = None
     jasr_system_prompt: Optional[str] = None
+    need_segments: Optional[bool] = None
+    llm_url: Optional[str] = None
+    llm_model: Optional[str] = None
+    llm_key: Optional[str] = None
 
 @app.get("/")
 def read_root(
@@ -205,7 +236,7 @@ def get_config(
         safe_config["jasr_api_key"] = "***"
     return safe_config
 
-@app.post("/asr", response_model=ASRResponse)
+@app.post("/asr", response_model=ASRResponseV2)
 async def process_audio_file(
     file: UploadFile = File(...),
     context: Optional[str] = Form(None),
@@ -217,6 +248,10 @@ async def process_audio_file(
     min_speech_duration_ms: Optional[int] = Form(None),
     min_silence_duration_ms: Optional[int] = Form(None),
     max_audio_duration: Optional[int] = Form(None),
+    need_segments: Optional[bool] = Form(None),
+    llm_url: Optional[str] = Form(None),
+    llm_model: Optional[str] = Form(None),
+    llm_key: Optional[str] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -233,11 +268,28 @@ async def process_audio_file(
         min_speech_duration_ms: 最小语音持续时间(毫秒)
         min_silence_duration_ms: 最小静音持续时间(毫秒)
         max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
+        need_segments: 是否需要语义分段
+        llm_url: LLM API地址
+        llm_model: LLM模型名称
+        llm_key: LLM API密钥
     
     Returns:
         {
-            "txt": "转录文本内容",
-            "srt": "SRT字幕格式内容"
+            "txt": "音频转录全文",
+            "srt": "音频转录srt",
+            "summary": "全文内容总结",
+            "segments": [ // 根据语义分段合并后的结果
+                {
+                    "start_time": "",
+                    "end_time": "",
+                    "summary": "本段文本摘要",
+                    "srt": [{
+                        "start_time": "",
+                        "end_time": "",
+                        "content": ""
+                    }]
+                }
+            ]
         }
     """
     if not file:
@@ -248,6 +300,9 @@ async def process_audio_file(
     file_ext = os.path.splitext(file.filename)[1].lower()
     if file_ext not in allowed_extensions:
         raise HTTPException(status_code=400, detail=f"不支持的文件类型: {file_ext}")
+    
+    # 确定是否需要语义分段
+    should_process_segments = need_segments if need_segments is not None else service_config["need_segments"]
     
     # 创建临时文件
     temp_dir = tempfile.mkdtemp()
@@ -292,7 +347,28 @@ async def process_audio_file(
             if not txt_content and not srt_content:
                 raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
             
-            return ASRResponse(txt=txt_content, srt=srt_content)
+            # 处理语义分段和全文总结
+            summary = ""
+            segments = []
+            if should_process_segments and srt_content:
+                try:
+                    processor = SegmentsProcessor(
+                        llm_url=llm_url or service_config["llm_url"],
+                        llm_model=llm_model or service_config["llm_model"],
+                        llm_key=llm_key or service_config["llm_key"]
+                    )
+                    summary, segments = processor.process_segments(srt_content)
+                except Exception as e:
+                    logger.warning(f"语义分段处理失败: {e}")
+                    summary = ""
+                    segments = []
+            
+            return ASRResponseV2(
+                txt=txt_content,
+                srt=srt_content,
+                summary=summary,
+                segments=segments
+            )
             
         except Exception as e:
             log_exception(logger, e, "ASR处理失败")
@@ -303,7 +379,7 @@ async def process_audio_file(
         if os.path.exists(temp_dir):
             shutil.rmtree(temp_dir)
 
-@app.post("/asr/url", response_model=ASRResponse)
+@app.post("/asr/url", response_model=ASRResponseV2)
 async def process_audio_url(
     url: str = Form(...),
     context: Optional[str] = Form(None),
@@ -315,6 +391,10 @@ async def process_audio_url(
     min_speech_duration_ms: Optional[int] = Form(None),
     min_silence_duration_ms: Optional[int] = Form(None),
     max_audio_duration: Optional[int] = Form(None),
+    need_segments: Optional[bool] = Form(None),
+    llm_url: Optional[str] = Form(None),
+    llm_model: Optional[str] = Form(None),
+    llm_key: Optional[str] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -331,15 +411,35 @@ async def process_audio_url(
         min_speech_duration_ms: 最小语音持续时间(毫秒)
         min_silence_duration_ms: 最小静音持续时间(毫秒)
         max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
+        need_segments: 是否需要语义分段
+        llm_url: LLM API地址
+        llm_model: LLM模型名称
+        llm_key: LLM API密钥
     
     Returns:
         {
-            "txt": "转录文本内容",
-            "srt": "SRT字幕格式内容"
+            "txt": "音频转录全文",
+            "srt": "音频转录srt",
+            "summary": "全文内容总结",
+            "segments": [ // 根据语义分段合并后的结果
+                {
+                    "start_time": "",
+                    "end_time": "",
+                    "summary": "本段文本摘要",
+                    "srt": [{
+                        "start_time": "",
+                        "end_time": "",
+                        "content": ""
+                    }]
+                }
+            ]
         }
     """
     if not url:
         raise HTTPException(status_code=400, detail="未提供音频URL")
+
+    # 确定是否需要语义分段
+    should_process_segments = need_segments if need_segments is not None else service_config["need_segments"]
 
     try:
         # 使用新的处理函数
@@ -376,7 +476,28 @@ async def process_audio_url(
         if not txt_content and not srt_content:
             raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
         
-        return ASRResponse(txt=txt_content, srt=srt_content)
+        # 处理语义分段和全文总结
+        summary = ""
+        segments = []
+        if should_process_segments and srt_content:
+            try:
+                processor = SegmentsProcessor(
+                    llm_url=llm_url or service_config["llm_url"],
+                    llm_model=llm_model or service_config["llm_model"],
+                    llm_key=llm_key or service_config["llm_key"]
+                )
+                summary, segments = processor.process_segments(srt_content)
+            except Exception as e:
+                logger.warning(f"语义分段处理失败: {e}")
+                summary = ""
+                segments = []
+        
+        return ASRResponseV2(
+            txt=txt_content,
+            srt=srt_content,
+            summary=summary,
+            segments=segments
+        )
         
     except Exception as e:
         log_exception(logger, e, "ASR处理失败")
