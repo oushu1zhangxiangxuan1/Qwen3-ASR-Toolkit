@@ -57,13 +57,13 @@ def load_audio(file_path: str) -> np.ndarray:
             raise RuntimeError(f"Failed to load audio from local file '{file_path}' even with ffmpeg. Error: {ffmpeg_e}")
 
 
-def process_vad(wav: np.ndarray, worker_vad_model, segment_threshold_s: int = 120, max_segment_threshold_s: int = 180) -> list[np.ndarray]:
+def process_vad(wav: np.ndarray, worker_vad_model, segment_threshold_s: int = 120, max_segment_threshold_s: int = 180, min_speech_duration_ms: int = 1500, min_silence_duration_ms: int = 500) -> list[np.ndarray]:
     try:
         vad_params = {
             'sampling_rate': WAV_SAMPLE_RATE,
             'return_seconds': False,
-            'min_speech_duration_ms': 1500,
-            'min_silence_duration_ms': 500
+            'min_speech_duration_ms': min_speech_duration_ms,
+            'min_silence_duration_ms': min_silence_duration_ms
         }
 
         speech_timestamps = get_speech_timestamps(

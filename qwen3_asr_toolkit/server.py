@@ -39,7 +39,10 @@ DEFAULT_CONFIG = {
     "jasr_api_url": "http://114.67.228.119:6017/v1/chat/completions",
     "jasr_api_key": "19aa4df6-5882-809c-8000-099967893fdc",
     "jasr_system_prompt": "返回音频对应的准确文本，并且不要输出冗余信息。",
-    "api_key": None  # API访问密钥，None表示不启用认证
+    "api_key": None,  # API访问密钥，None表示不启用认证
+    "min_speech_duration_ms": 1500,
+    "min_silence_duration_ms": 500,
+    "max_audio_duration": 180
 }
 
 # 从环境变量加载配置，未配置时使用默认值
@@ -55,7 +58,10 @@ service_config = {
     "jasr_api_url": os.getenv("JASR_API_URL", DEFAULT_CONFIG["jasr_api_url"]),
     "jasr_api_key": os.getenv("JASR_API_KEY", DEFAULT_CONFIG["jasr_api_key"]),
     "jasr_system_prompt": os.getenv("JASR_SYSTEM_PROMPT", DEFAULT_CONFIG["jasr_system_prompt"]),
-    "api_key": os.getenv("API_KEY", DEFAULT_CONFIG["api_key"])
+    "api_key": os.getenv("API_KEY", DEFAULT_CONFIG["api_key"]),
+    "min_speech_duration_ms": int(os.getenv("ASR_MIN_SPEECH_DURATION_MS", DEFAULT_CONFIG["min_speech_duration_ms"])),
+    "min_silence_duration_ms": int(os.getenv("ASR_MIN_SILENCE_DURATION_MS", DEFAULT_CONFIG["min_silence_duration_ms"])),
+    "max_audio_duration": int(os.getenv("ASR_MAX_AUDIO_DURATION", DEFAULT_CONFIG["max_audio_duration"]))
 }
 
 def validate_and_print_config():
@@ -203,6 +209,14 @@ def get_config(
 async def process_audio_file(
     file: UploadFile = File(...),
     context: Optional[str] = Form(None),
+    vad_segment_threshold: Optional[int] = Form(None),
+    service_type: Optional[str] = Form(None),
+    jasr_api_url: Optional[str] = Form(None),
+    jasr_api_key: Optional[str] = Form(None),
+    jasr_system_prompt: Optional[str] = Form(None),
+    min_speech_duration_ms: Optional[int] = Form(None),
+    min_silence_duration_ms: Optional[int] = Form(None),
+    max_audio_duration: Optional[int] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -211,6 +225,14 @@ async def process_audio_file(
     Args:
         file: 音频文件 (支持常见音频格式)
         context: 可选的文本上下文内容
+        vad_segment_threshold: VAD分割阈值
+        service_type: 服务类型
+        jasr_api_url: JASR API地址
+        jasr_api_key: JASR API密钥
+        jasr_system_prompt: JASR系统提示
+        min_speech_duration_ms: 最小语音持续时间(毫秒)
+        min_silence_duration_ms: 最小静音持续时间(毫秒)
+        max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
     
     Returns:
         {
@@ -242,14 +264,17 @@ async def process_audio_file(
                 context=context or service_config["context"],
                 dashscope_api_key=service_config["dashscope_api_key"],
                 num_threads=service_config["num_threads"],
-                vad_segment_threshold=service_config["vad_segment_threshold"],
+                vad_segment_threshold=vad_segment_threshold or service_config["vad_segment_threshold"],
                 tmp_dir=service_config["tmp_dir"],
                 save_srt=service_config["save_srt"],
                 silence=service_config["silence"],
-                service_type=service_config["service_type"],
-                jasr_api_url=service_config["jasr_api_url"],
-                jasr_api_key=service_config["jasr_api_key"],
-                jasr_system_prompt=service_config["jasr_system_prompt"]
+                service_type=service_type or service_config["service_type"],
+                jasr_api_url=jasr_api_url or service_config["jasr_api_url"],
+                jasr_api_key=jasr_api_key or service_config["jasr_api_key"],
+                jasr_system_prompt=jasr_system_prompt or service_config["jasr_system_prompt"],
+                min_speech_duration_ms=min_speech_duration_ms or service_config["min_speech_duration_ms"],
+                min_silence_duration_ms=min_silence_duration_ms or service_config["min_silence_duration_ms"],
+                max_audio_duration=max_audio_duration or service_config["max_audio_duration"]
             )
             
             # 读取结果文件
@@ -282,6 +307,14 @@ async def process_audio_file(
 async def process_audio_url(
     url: str = Form(...),
     context: Optional[str] = Form(None),
+    vad_segment_threshold: Optional[int] = Form(None),
+    service_type: Optional[str] = Form(None),
+    jasr_api_url: Optional[str] = Form(None),
+    jasr_api_key: Optional[str] = Form(None),
+    jasr_system_prompt: Optional[str] = Form(None),
+    min_speech_duration_ms: Optional[int] = Form(None),
+    min_silence_duration_ms: Optional[int] = Form(None),
+    max_audio_duration: Optional[int] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -290,6 +323,14 @@ async def process_audio_url(
     Args:
         url: 音频文件URL
         context: 可选的文本上下文内容
+        vad_segment_threshold: VAD分割阈值
+        service_type: 服务类型
+        jasr_api_url: JASR API地址
+        jasr_api_key: JASR API密钥
+        jasr_system_prompt: JASR系统提示
+        min_speech_duration_ms: 最小语音持续时间(毫秒)
+        min_silence_duration_ms: 最小静音持续时间(毫秒)
+        max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
     
     Returns:
         {
@@ -307,14 +348,17 @@ async def process_audio_url(
             context=context or service_config["context"],
             dashscope_api_key=service_config["dashscope_api_key"],
             num_threads=service_config["num_threads"],
-            vad_segment_threshold=service_config["vad_segment_threshold"],
+            vad_segment_threshold=vad_segment_threshold or service_config["vad_segment_threshold"],
             tmp_dir=service_config["tmp_dir"],
             save_srt=service_config["save_srt"],
             silence=service_config["silence"],
-            service_type=service_config["service_type"],
-            jasr_api_url=service_config["jasr_api_url"],
-            jasr_api_key=service_config["jasr_api_key"],
-            jasr_system_prompt=service_config["jasr_system_prompt"]
+            service_type=service_type or service_config["service_type"],
+            jasr_api_url=jasr_api_url or service_config["jasr_api_url"],
+            jasr_api_key=jasr_api_key or service_config["jasr_api_key"],
+            jasr_system_prompt=jasr_system_prompt or service_config["jasr_system_prompt"],
+            min_speech_duration_ms=min_speech_duration_ms or service_config["min_speech_duration_ms"],
+            min_silence_duration_ms=min_silence_duration_ms or service_config["min_silence_duration_ms"],
+            max_audio_duration=max_audio_duration or service_config["max_audio_duration"]
         )
         
         # 读取结果文件

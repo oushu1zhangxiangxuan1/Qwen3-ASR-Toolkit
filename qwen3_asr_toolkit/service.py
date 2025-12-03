@@ -28,7 +28,6 @@ def process_asr_transcription(
     context: str = "",
     dashscope_api_key: str = None,
     num_threads: int = 4,
-    vad_segment_threshold: int = 120,
     tmp_dir: str = None,
     save_srt: bool = False,
     silence: bool = False,
@@ -36,7 +35,10 @@ def process_asr_transcription(
     jasr_api_url: str = None,
     jasr_api_key: str = None,
     jasr_system_prompt: str = "返回音频对应的准确文本，并且不要输出冗余信息。",
-    max_audio_duration: int = 180
+    vad_segment_threshold: int = 120,
+    max_audio_duration: int = 180,
+    min_speech_duration_ms: int = 1500,
+    min_silence_duration_ms: int = 500
 ):
     """
     处理ASR转录的核心函数
@@ -46,7 +48,7 @@ def process_asr_transcription(
         context: 文本上下文内容
         dashscope_api_key: DashScope API密钥
         num_threads: 并行处理的线程数
-        vad_segment_threshold: VAD分段阈值(秒)
+        vad_segment_threshold: VAD分段阈值(秒) 切出来的最小音频分段长度
         tmp_dir: 临时目录路径
         save_srt: 是否保存SRT字幕文件
         silence: 是否静默模式
@@ -55,6 +57,8 @@ def process_asr_transcription(
         jasr_api_key: JASR API密钥
         jasr_system_prompt: JASR服务的系统提示
         max_audio_duration: 最大音频时长(秒)，超过此值将使用VAD分段
+        min_speech_duration_ms: 最小语音持续时间(毫秒)
+        min_silence_duration_ms: 最小静音持续时间(毫秒)
     
     Returns:
         dict: 包含转录结果的字典
@@ -108,7 +112,14 @@ def process_asr_transcription(
     if len(wav) / WAV_SAMPLE_RATE >= max_audio_duration:
         logger.info(f"Wav duration is longer than {max_audio_duration} seconds, initializing Silero VAD model for segmenting...")
         worker_vad_model = load_silero_vad(onnx=True)
-        wav_list = process_vad(wav, worker_vad_model, segment_threshold_s=vad_segment_threshold)
+        wav_list = process_vad(
+            wav,
+            worker_vad_model,
+            segment_threshold_s=vad_segment_threshold,
+            max_segment_threshold_s=max_audio_duration,
+            min_speech_duration_ms=min_speech_duration_ms,
+            min_silence_duration_ms=min_silence_duration_ms,
+        )
     else:
         wav_list = [(0, len(wav), wav)]
 
