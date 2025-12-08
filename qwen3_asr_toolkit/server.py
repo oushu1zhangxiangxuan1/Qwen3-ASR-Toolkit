@@ -47,7 +47,8 @@ DEFAULT_CONFIG = {
     "need_segments": False,
     "llm_url": None,
     "llm_model": None,
-    "llm_key": None
+    "llm_key": None,
+    "app_port":80,
 }
 # TODO: need_segments 为true的时候，check llm_url必须要配置
 
@@ -71,7 +72,8 @@ service_config = {
     "need_segments": os.getenv("NEED_SEGMENTS", str(DEFAULT_CONFIG["need_segments"])).lower() == "true",
     "llm_url": os.getenv("LLM_URL", DEFAULT_CONFIG["llm_url"]),
     "llm_model": os.getenv("LLM_MODEL", DEFAULT_CONFIG["llm_model"]),
-    "llm_key": os.getenv("LLM_KEY", DEFAULT_CONFIG["llm_key"])
+    "llm_key": os.getenv("LLM_KEY", DEFAULT_CONFIG["llm_key"]),
+    "app_port": int(os.getenv("APP_PORT", DEFAULT_CONFIG["app_port"]))
 }
 
 def validate_and_print_config():
@@ -479,6 +481,7 @@ async def process_audio_url(
         # 处理语义分段和全文总结
         summary = ""
         segments = []
+        logger.info(f"should_process_segments: {should_process_segments}")
         if should_process_segments and srt_content:
             try:
                 processor = SegmentsProcessor(
@@ -512,12 +515,12 @@ if __name__ == "__main__":
         sys.exit(1)
     
     logger.info("\n🚀 正在启动ASR API服务...")
-    logger.info(f"📡 服务地址: http://0.0.0.0:8000")
-    logger.info(f"📖 API文档: http://0.0.0.0:8000/docs")
+    logger.info(f"📡 服务地址: http://0.0.0.0:{service_config['app_port']}")
+    logger.info(f"📖 API文档: http://0.0.0.0:{service_config['app_port']}/docs")
     logger.info("=" * 50)
     
     try:
-        uvicorn.run(app, host="0.0.0.0", port=8000)
+        uvicorn.run(app, host="0.0.0.0", port=service_config["app_port"])
     except KeyboardInterrupt:
         print("\n👋 服务已停止")
     except Exception as e:

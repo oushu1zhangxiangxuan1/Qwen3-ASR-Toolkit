@@ -12,7 +12,7 @@ from logging_config import get_logger, log_exception
 # 获取日志记录器
 logger = get_logger(__name__)
 
-MAX_API_RETRY = 10
+MAX_API_RETRY = 2
 API_RETRY_SLEEP = (1, 2)
 
 

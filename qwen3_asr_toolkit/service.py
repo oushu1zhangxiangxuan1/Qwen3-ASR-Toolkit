@@ -69,6 +69,8 @@ def process_asr_transcription(
     """
     
     # 设置默认临时目录
+    UUID = str(uuid.uuid4())[:8]
+    wav_dir_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{UUID}"
     if tmp_dir is None:
         tmp_dir = os.path.join(os.path.expanduser("~"), "asr-cache")
 
@@ -83,6 +85,27 @@ def process_asr_transcription(
             if content_disposition:
                 wav_name = re.findall('filename="?([^"]+)"?', content_disposition)[0]
                 wav_name = unquote(wav_name)
+            else:
+                # 从URL中提取文件名
+                parsed_url = urlparse(input_file)
+                wav_name = os.path.basename(parsed_url.path)
+                if not wav_name:
+                    wav_name = f"audio_{datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
+            
+            # 创建临时目录
+            os.makedirs(tmp_dir, exist_ok=True)
+            download_dir = os.path.join(tmp_dir, wav_dir_name)
+            os.makedirs(download_dir, exist_ok=True)
+            
+            # 下载文件到临时目录
+            download_path = os.path.join(download_dir, wav_name)
+            with open(download_path, 'wb') as f:
+                f.write(response.content)
+            
+            # 更新input_file为下载文件的绝对路径
+            input_file = download_path
+            logger.info(f"Downloaded file from {input_file} to {download_path}")
+            
         except Exception as e:
             raise FileNotFoundError(f"HTTP link {input_file} does not exist or is inaccessible: {str(e)}")
     elif not os.path.exists(input_file):
@@ -126,7 +149,6 @@ def process_asr_transcription(
     # Save processed audio to tmp dir
     if not wav_name:
         wav_name = os.path.basename(input_file)
-    wav_dir_name = f"{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}_{str(uuid.uuid4())[:8]}"
     save_dir = os.path.join(tmp_dir, wav_dir_name)
 
     wav_path_list = []

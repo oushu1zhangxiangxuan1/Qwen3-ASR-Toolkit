@@ -1,4 +1,7 @@
 ## 代码中的TODO
+1. 下面两个都改为全局配置
+MAX_API_RETRY = 10
+API_RETRY_SLEEP = (1, 2)
 
 ## 其它
 1. 直接删除librosa逻辑: WARNING - librosa加载音频失败: Using ffmpeg to load remote file.

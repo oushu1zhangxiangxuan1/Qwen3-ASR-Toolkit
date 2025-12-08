@@ -13,6 +13,7 @@ RUN echo "deb https://mirrors.aliyun.com/debian/ bookworm main non-free contrib"
     echo "deb-src https://mirrors.aliyun.com/debian/ bookworm-updates main non-free contrib" >> /etc/apt/sources.list
 
 # 安装系统依赖
+# RUN add-apt-repository ppa:ubuntuhandbook1/ffmpeg7 -y
 RUN apt-get update
 RUN apt-get install -y --no-install-recommends ffmpeg
 RUN apt-get install -y --no-install-recommends curl

@@ -6,7 +6,7 @@ import dashscope
 from pydub import AudioSegment
 
 
-MAX_API_RETRY = 10
+MAX_API_RETRY = 2
 API_RETRY_SLEEP = (1, 2)
 
 
