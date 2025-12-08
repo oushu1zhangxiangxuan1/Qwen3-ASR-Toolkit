@@ -12,7 +12,6 @@ from logging_config import get_logger, log_exception
 # 获取日志记录器
 logger = get_logger(__name__)
 
-MAX_API_RETRY = 2
 API_RETRY_SLEEP = (1, 2)
 
 
@@ -32,11 +31,12 @@ language_code_mapping = {
 
 
 class JasrASR:
-    def __init__(self, model: str = "", api_url:str = None, api_key:str = None, system_prompt:str = ""):
+    def __init__(self, model: str = "", api_url:str = None, api_key:str = None, system_prompt:str = "", max_api_retry: int = 2):
         self.model = model
         self.api_url = api_url
         self.api_key = api_key
         self.system_prompt = system_prompt
+        self.max_api_retry = max_api_retry
 
     def post_text_process(self, text, threshold=20):
         def fix_char_repeats(s, thresh):
@@ -129,7 +129,7 @@ class JasrASR:
                 wav_url = f"data:audio/wav;base64,{base64_audio}"
 
         # Submit the ASR task using custom API
-        for _ in range(MAX_API_RETRY):
+        for _ in range(self.max_api_retry):
             try:
                 # 打印JASR API URL（在请求前打印）
                 logger.info(f"正在请求JASR API: {self.api_url}")
@@ -191,14 +191,14 @@ class JasrASR:
                 
             except Exception as e:
                 logger.warning(f"Retry {_ + 1}...  {origin_wav_url}\n{e}")
-                if _ == MAX_API_RETRY - 1:  # 最后一次重试
+                if _ == self.max_api_retry - 1:  # 最后一次重试
                     log_exception(logger, e, f"{origin_wav_url} 任务失败")
                     raise Exception(f"{origin_wav_url} task failed!\n{e}")
                 
             time.sleep(random.uniform(*API_RETRY_SLEEP))
         
-        log_exception(logger, Exception(f"{origin_wav_url} task failed after {MAX_API_RETRY} retries!"))
-        raise Exception(f"{origin_wav_url} task failed after {MAX_API_RETRY} retries!")
+        log_exception(logger, Exception(f"{origin_wav_url} task failed after {self.max_api_retry} retries!"))
+        raise Exception(f"{origin_wav_url} task failed after {self.max_api_retry} retries!")
 
 
 if __name__ == "__main__":

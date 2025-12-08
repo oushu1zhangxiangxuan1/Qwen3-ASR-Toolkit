@@ -48,7 +48,8 @@ DEFAULT_CONFIG = {
     "llm_url": None,
     "llm_model": None,
     "llm_key": None,
-    "app_port":80,
+    "app_port":8000,
+    "max_api_retry": 2,
 }
 # TODO: need_segments 为true的时候，check llm_url必须要配置
 
@@ -73,7 +74,8 @@ service_config = {
     "llm_url": os.getenv("LLM_URL", DEFAULT_CONFIG["llm_url"]),
     "llm_model": os.getenv("LLM_MODEL", DEFAULT_CONFIG["llm_model"]),
     "llm_key": os.getenv("LLM_KEY", DEFAULT_CONFIG["llm_key"]),
-    "app_port": int(os.getenv("APP_PORT", DEFAULT_CONFIG["app_port"]))
+    "app_port": int(os.getenv("APP_PORT", DEFAULT_CONFIG["app_port"])),
+    "max_api_retry": int(os.getenv("MAX_API_RETRY", DEFAULT_CONFIG["max_api_retry"]))
 }
 
 def validate_and_print_config():
@@ -331,7 +333,8 @@ async def process_audio_file(
                 jasr_system_prompt=jasr_system_prompt or service_config["jasr_system_prompt"],
                 min_speech_duration_ms=min_speech_duration_ms or service_config["min_speech_duration_ms"],
                 min_silence_duration_ms=min_silence_duration_ms or service_config["min_silence_duration_ms"],
-                max_audio_duration=max_audio_duration or service_config["max_audio_duration"]
+                max_audio_duration=max_audio_duration or service_config["max_audio_duration"],
+                max_api_retry=service_config["max_api_retry"]
             )
             
             # 读取结果文件
@@ -460,7 +463,8 @@ async def process_audio_url(
             jasr_system_prompt=jasr_system_prompt or service_config["jasr_system_prompt"],
             min_speech_duration_ms=min_speech_duration_ms or service_config["min_speech_duration_ms"],
             min_silence_duration_ms=min_silence_duration_ms or service_config["min_silence_duration_ms"],
-            max_audio_duration=max_audio_duration or service_config["max_audio_duration"]
+            max_audio_duration=max_audio_duration or service_config["max_audio_duration"],
+            max_api_retry=service_config["max_api_retry"]
         )
         
         # 读取结果文件

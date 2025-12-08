@@ -38,7 +38,8 @@ def process_asr_transcription(
     vad_segment_threshold: int = 120,
     max_audio_duration: int = 180,
     min_speech_duration_ms: int = 1500,
-    min_silence_duration_ms: int = 500
+    min_silence_duration_ms: int = 500,
+    max_api_retry: int = 2
 ):
     """
     处理ASR转录的核心函数
@@ -117,11 +118,11 @@ def process_asr_transcription(
             dashscope.api_key = dashscope_api_key
         else:
             assert "DASHSCOPE_API_KEY" in os.environ, f"Please set DASHSCOPE_API_KEY as an environment variable, or specify it with '-key' argument"
-        asr_service = QwenASR(model="qwen3-asr-flash")
+        asr_service = QwenASR(model="qwen3-asr-flash", max_api_retry=max_api_retry)
         service_name = "Qwen3-ASR-Flash"
     elif service_type == "jasr":
         # TODO: 这个model改为配置化
-        asr_service = JasrASR(model="", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt)
+        asr_service = JasrASR(model="", api_url=jasr_api_url, api_key=jasr_api_key, system_prompt=jasr_system_prompt, max_api_retry=max_api_retry)
         service_name = "JASR"
         # 打印远端URL（仅在非静默模式下）
         logger.info(f"Using JASR API URL: {jasr_api_url or 'default'}")
