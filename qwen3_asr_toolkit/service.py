@@ -86,11 +86,17 @@ def process_asr_transcription(
             if content_disposition:
                 wav_name = re.findall('filename="?([^"]+)"?', content_disposition)[0]
                 wav_name = unquote(wav_name)
+                wav_name = urlparse(wav_name)
+                wav_name = os.path.basename(wav_name.path)                
+                if not wav_name:
+                    # TODO: 这里应该考虑如何支持视频和无后缀文件？
+                    wav_name = f"audio_{datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
             else:
                 # 从URL中提取文件名
                 parsed_url = urlparse(input_file)
                 wav_name = os.path.basename(parsed_url.path)
                 if not wav_name:
+                    # TODO: 这里应该考虑如何支持视频和无后缀文件？
                     wav_name = f"audio_{datetime.now().strftime('%Y%m%d_%H%M%S')}.wav"
             
             # 创建临时目录
@@ -239,7 +245,7 @@ def process_asr_transcription(
         
         result["srt_file"] = srt_file
 
-    return result
+    return result, input_file
 
 
 # 保持向后兼容性 - 如果文件被直接运行，使用原有的参数解析

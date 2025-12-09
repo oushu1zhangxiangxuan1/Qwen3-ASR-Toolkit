@@ -12,3 +12,5 @@ fastapi
 uvicorn[standard]
 python-multipart
 python-dotenv
+opencv-python
+Pillow

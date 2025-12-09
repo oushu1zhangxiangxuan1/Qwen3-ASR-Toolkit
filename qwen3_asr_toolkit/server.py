@@ -8,12 +8,14 @@ import tempfile
 import shutil
 from datetime import datetime
 import requests
+from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 # 导入新的ASR处理函数
 from qwen3_asr_toolkit.service import process_asr_transcription
 from qwen3_asr_toolkit.logging_config import get_logger, log_exception
 from qwen3_asr_toolkit.segments_processor import SegmentsProcessor
+from qwen3_asr_toolkit.thumbnail_extractor import ThumbnailExtractor
 
 # 获取日志记录器
 logger = get_logger(__name__)
@@ -50,6 +52,9 @@ DEFAULT_CONFIG = {
     "llm_key": None,
     "app_port":8000,
     "max_api_retry": 2,
+    "enable_thumbnail": False,  # 是否启用缩略图功能
+    "thumbnail_format": "JPEG",  # 缩略图格式
+    "thumbnail_frame_position": 0,  # 缩略图提取帧位置
 }
 # TODO: need_segments 为true的时候，check llm_url必须要配置
 
@@ -75,7 +80,10 @@ service_config = {
     "llm_model": os.getenv("LLM_MODEL", DEFAULT_CONFIG["llm_model"]),
     "llm_key": os.getenv("LLM_KEY", DEFAULT_CONFIG["llm_key"]),
     "app_port": int(os.getenv("APP_PORT", DEFAULT_CONFIG["app_port"])),
-    "max_api_retry": int(os.getenv("MAX_API_RETRY", DEFAULT_CONFIG["max_api_retry"]))
+    "max_api_retry": int(os.getenv("MAX_API_RETRY", DEFAULT_CONFIG["max_api_retry"])),
+    "enable_thumbnail": os.getenv("ENABLE_THUMBNAIL", str(DEFAULT_CONFIG["enable_thumbnail"])).lower() == "true",
+    "thumbnail_format": os.getenv("THUMBNAIL_FORMAT", DEFAULT_CONFIG["thumbnail_format"]),
+    "thumbnail_frame_position": int(os.getenv("THUMBNAIL_FRAME_POSITION", DEFAULT_CONFIG["thumbnail_frame_position"]))
 }
 
 def validate_and_print_config():
@@ -189,6 +197,8 @@ class ASRResponseV2(BaseModel):
     srt: str
     summary: str
     segments: list[Segment]
+    thumbnail: Optional[str] = None
+    warning: Optional[str] = None
     
 class ConfigUpdate(BaseModel):
     context: Optional[str] = None
@@ -204,6 +214,9 @@ class ConfigUpdate(BaseModel):
     llm_url: Optional[str] = None
     llm_model: Optional[str] = None
     llm_key: Optional[str] = None
+    enable_thumbnail: Optional[bool] = None
+    thumbnail_format: Optional[str] = None
+    thumbnail_frame_position: Optional[int] = None
 
 @app.get("/")
 def read_root(
@@ -256,6 +269,9 @@ async def process_audio_file(
     llm_url: Optional[str] = Form(None),
     llm_model: Optional[str] = Form(None),
     llm_key: Optional[str] = Form(None),
+    enable_thumbnail: Optional[bool] = Form(None),
+    thumbnail_format: Optional[str] = Form(None),
+    thumbnail_frame_position: Optional[int] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -276,6 +292,9 @@ async def process_audio_file(
         llm_url: LLM API地址
         llm_model: LLM模型名称
         llm_key: LLM API密钥
+        enable_thumbnail: 是否启用缩略图功能
+        thumbnail_format: 缩略图格式(JPEG, PNG, WEBP)
+        thumbnail_frame_position: 缩略图提取帧位置
     
     Returns:
         {
@@ -293,7 +312,9 @@ async def process_audio_file(
                         "content": ""
                     }]
                 }
-            ]
+            ],
+            "thumbnail": "缩略图的base64串",
+            "warning": "警告信息"
         }
     """
     if not file:
@@ -303,6 +324,7 @@ async def process_audio_file(
     allowed_extensions = {'.wav', '.mp3', '.mp4', '.m4a', '.flac', '.ogg', '.aac'}
     file_ext = os.path.splitext(file.filename)[1].lower()
     if file_ext not in allowed_extensions:
+        # TODO: 这里为什么没有挡住其他格式文件？
         raise HTTPException(status_code=400, detail=f"不支持的文件类型: {file_ext}")
     
     # 确定是否需要语义分段
@@ -315,10 +337,11 @@ async def process_audio_file(
         temp_file_path = os.path.join(temp_dir, file.filename)
         with open(temp_file_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
+            # TODO: 这里是不是和下载重复了？
 
         # 使用新的处理函数
         try:
-            result = process_asr_transcription(
+            result, input_file = process_asr_transcription(
                 input_file=temp_file_path,
                 context=context or service_config["context"],
                 dashscope_api_key=service_config["dashscope_api_key"],
@@ -368,12 +391,49 @@ async def process_audio_file(
                     summary = ""
                     segments = []
             
-            return ASRResponseV2(
-                txt=txt_content,
-                srt=srt_content,
-                summary=summary,
-                segments=segments
-            )
+            # 处理缩略图
+            thumbnail = None
+            warning = None
+            should_extract_thumbnail = enable_thumbnail if enable_thumbnail is not None else service_config["enable_thumbnail"]
+            
+            if should_extract_thumbnail:
+                try:
+                    from qwen3_asr_toolkit.thumbnail_extractor import extract_video_thumbnail
+                    
+                    # 检查是否为视频文件
+                    filename = os.path.basename(input_file)
+                    file_ext = os.path.splitext(filename)[1].lower()
+                    video_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.m4v', '.3gp', '.webm'}
+                    
+                    if file_ext in video_extensions:
+                        thumbnail_format = thumbnail_format or service_config["thumbnail_format"]
+                        frame_position = thumbnail_frame_position or service_config["thumbnail_frame_position"]
+
+                        try:       
+                            thumbnail = extract_video_thumbnail(
+                                video_path=input_file,
+                                frame_position=frame_position,
+                                image_format=thumbnail_format
+                            )
+                            if thumbnail is None:
+                                warning = "缩略图提取失败"
+                        except Exception as e:
+                            warning = f"缩略图提取失败: {str(e)}"
+                    else:
+                        warning = f"文件格式 {file_ext} 不支持缩略图提取"
+                        
+                except Exception as e:
+                    logger.warning(f"缩略图处理失败: {e}")
+                    warning = f"缩略图处理失败: {str(e)}"
+            
+                return ASRResponseV2(
+                    txt=txt_content,
+                    srt=srt_content,
+                    summary=summary,
+                    segments=segments,
+                    thumbnail=thumbnail,
+                    warning=warning
+                )
             
         except Exception as e:
             log_exception(logger, e, "ASR处理失败")
@@ -400,6 +460,9 @@ async def process_audio_url(
     llm_url: Optional[str] = Form(None),
     llm_model: Optional[str] = Form(None),
     llm_key: Optional[str] = Form(None),
+    enable_thumbnail: Optional[bool] = Form(None),
+    thumbnail_format: Optional[str] = Form(None),
+    thumbnail_frame_position: Optional[int] = Form(None),
     _: bool = Depends(verify_api_key)
 ):
     """
@@ -420,6 +483,9 @@ async def process_audio_url(
         llm_url: LLM API地址
         llm_model: LLM模型名称
         llm_key: LLM API密钥
+        enable_thumbnail: 是否启用缩略图功能
+        thumbnail_format: 缩略图格式(JPEG, PNG, WEBP)
+        thumbnail_frame_position: 缩略图提取帧位置
     
     Returns:
         {
@@ -437,7 +503,9 @@ async def process_audio_url(
                         "content": ""
                     }]
                 }
-            ]
+            ],
+            "thumbnail": "缩略图的base64串",
+            "warning": "警告信息"
         }
     """
     if not url:
@@ -448,7 +516,7 @@ async def process_audio_url(
 
     try:
         # 使用新的处理函数
-        result = process_asr_transcription(
+        result, input_file = process_asr_transcription(
             input_file=url,
             context=context or service_config["context"],
             dashscope_api_key=service_config["dashscope_api_key"],
@@ -499,11 +567,48 @@ async def process_audio_url(
                 summary = ""
                 segments = []
         
+        # 处理缩略图
+        thumbnail = None
+        warning = None
+        should_extract_thumbnail = enable_thumbnail if enable_thumbnail is not None else service_config["enable_thumbnail"]
+        
+        if should_extract_thumbnail:
+            try:
+                from qwen3_asr_toolkit.thumbnail_extractor import extract_video_thumbnail
+                
+                # 检查是否为视频文件
+                filename = os.path.basename(input_file)
+                file_ext = os.path.splitext(filename)[1].lower()
+                video_extensions = {'.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.m4v', '.3gp', '.webm'}
+                
+                if file_ext in video_extensions:
+                    thumbnail_format = thumbnail_format or service_config["thumbnail_format"]
+                    frame_position = thumbnail_frame_position or service_config["thumbnail_frame_position"]
+
+                    try:       
+                        thumbnail = extract_video_thumbnail(
+                            video_path=input_file,
+                            frame_position=frame_position,
+                            image_format=thumbnail_format
+                        )
+                        if thumbnail is None:
+                            warning = "缩略图提取失败"
+                    except Exception as e:
+                        warning = f"缩略图提取失败: {str(e)}"
+                else:
+                    warning = f"文件格式 {file_ext} 不支持缩略图提取"
+                    
+            except Exception as e:
+                logger.warning(f"缩略图处理失败: {e}")
+                warning = f"缩略图处理失败: {str(e)}"
+        
         return ASRResponseV2(
             txt=txt_content,
             srt=srt_content,
             summary=summary,
-            segments=segments
+            segments=segments,
+            thumbnail=thumbnail,
+            warning=warning
         )
         
     except Exception as e:
