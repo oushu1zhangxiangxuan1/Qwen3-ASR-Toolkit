@@ -1,5 +1,4 @@
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, Header
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
 import os
@@ -7,15 +6,12 @@ import sys
 import tempfile
 import shutil
 from datetime import datetime
-import requests
-from urllib.parse import urlparse
 from dotenv import load_dotenv
 
 # 导入新的ASR处理函数
 from qwen3_asr_toolkit.service import process_asr_transcription
 from qwen3_asr_toolkit.logging_config import get_logger, log_exception
 from qwen3_asr_toolkit.segments_processor import SegmentsProcessor
-from qwen3_asr_toolkit.thumbnail_extractor import ThumbnailExtractor
 
 # 获取日志记录器
 logger = get_logger(__name__)
@@ -362,7 +358,13 @@ async def process_audio_file(
             
             # 读取结果文件
             txt_content = ""
-            srt_content = ""
+            srt_content = ""        
+            # 处理缩略图
+            thumbnail = None
+            warning = None
+            # 语义分段和全文总结
+            summary = ""
+            segments = []
             
             if os.path.exists(result["save_file"]):
                 with open(result["save_file"], 'r', encoding='utf-8') as f:
@@ -375,9 +377,18 @@ async def process_audio_file(
             if not txt_content and not srt_content:
                 raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
             
+            if not srt_content:
+                warning = "从您的音视频文件中未识别出有语义的人声片段"
+                return ASRResponseV2(
+                    txt=txt_content,
+                    srt=srt_content,
+                    summary=summary,
+                    segments=segments,
+                    thumbnail=thumbnail,
+                    warning=warning
+                )
+
             # 处理语义分段和全文总结
-            summary = ""
-            segments = []
             if should_process_segments and srt_content:
                 try:
                     processor = SegmentsProcessor(
@@ -392,8 +403,6 @@ async def process_audio_file(
                     segments = []
             
             # 处理缩略图
-            thumbnail = None
-            warning = None
             should_extract_thumbnail = enable_thumbnail if enable_thumbnail is not None else service_config["enable_thumbnail"]
             
             if should_extract_thumbnail:
@@ -538,6 +547,12 @@ async def process_audio_url(
         # 读取结果文件
         txt_content = ""
         srt_content = ""
+        # 处理缩略图
+        thumbnail = None
+        warning = None
+        # 语义分段和全文总结
+        summary = ""
+        segments = []
         
         if os.path.exists(result["save_file"]):
             with open(result["save_file"], 'r', encoding='utf-8') as f:
@@ -550,9 +565,18 @@ async def process_audio_url(
         if not txt_content and not srt_content:
             raise HTTPException(status_code=500, detail="ASR处理未生成结果文件")
         
+        if not srt_content:
+            warning = "从您的音视频文件中未识别出有语义的人声片段"
+            return ASRResponseV2(
+                txt=txt_content,
+                srt=srt_content,
+                summary=summary,
+                segments=segments,
+                thumbnail=thumbnail,
+                warning=warning
+            )
+
         # 处理语义分段和全文总结
-        summary = ""
-        segments = []
         logger.info(f"should_process_segments: {should_process_segments}")
         if should_process_segments and srt_content:
             try:
@@ -566,10 +590,8 @@ async def process_audio_url(
                 logger.warning(f"语义分段处理失败: {e}")
                 summary = ""
                 segments = []
-        
+
         # 处理缩略图
-        thumbnail = None
-        warning = None
         should_extract_thumbnail = enable_thumbnail if enable_thumbnail is not None else service_config["enable_thumbnail"]
         
         if should_extract_thumbnail:

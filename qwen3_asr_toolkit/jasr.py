@@ -31,12 +31,14 @@ language_code_mapping = {
 
 
 class JasrASR:
-    def __init__(self, model: str = "", api_url:str = None, api_key:str = None, system_prompt:str = "", max_api_retry: int = 2):
+    def __init__(self, model: str = "", api_url:str = None, api_key:str = None, system_prompt:str = "", max_api_retry: int = 2, no_speech_uuid="asagufuydf"):
         self.model = model
         self.api_url = api_url
         self.api_key = api_key
         self.system_prompt = system_prompt
         self.max_api_retry = max_api_retry
+        self.no_speech_uuid = no_speech_uuid
+        self.no_speech_prompt = f"如果音频中没有可以转换为文本的内容，则只输出 {self.no_speech_uuid} ; 不要输出其他任何内容"
 
     def post_text_process(self, text, threshold=20):
         def fix_char_repeats(s, thresh):
@@ -138,12 +140,12 @@ class JasrASR:
                 messages = [
                     {
                         "role": "system",
-                        "content": self.system_prompt
+                        "content": self.system_prompt + '' + self.no_speech_prompt
                     },
                     {
                         "role": "user",
                         "content": [
-                            {"type": "text", "text": self.system_prompt},
+                            {"type": "text", "text": self.system_prompt + '' + self.no_speech_prompt},
                             {"type": "audio_url", "audio_url": {"url": wav_url}}
                         ]
                     }
@@ -179,6 +181,9 @@ class JasrASR:
                     choice = result['choices'][0]
                     if 'message' in choice and 'content' in choice['message']:
                         recog_text = choice['message']['content']
+                        if self.no_speech_uuid in recog_text:
+                            logger.warning(f"No speech found in {wav_url} , res : {recog_text}")
+                            recog_text = ""
                     else:
                         recog_text = ""
                 else:
